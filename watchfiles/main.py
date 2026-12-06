@@ -101,7 +101,8 @@ def watch(
             this can be anything with an `is_set()` method which returns a bool, e.g. `threading.Event()`.
         rust_timeout: maximum time in milliseconds to wait in the rust code for changes, `0` means no timeout.
         yield_on_timeout: if `True`, the generator will yield upon timeout in rust even if no changes are detected.
-        yield_on_start: if `True`, the generator will yield an empty set once the watcher is ready.
+        yield_on_start: if `True`, the generator will yield an empty set once the watcher is ready,
+            unless `stop_event` is already set.
         debug: whether to print information about all filesystem changes in rust to stdout, if `None` will use the
             `WATCHFILES_DEBUG` environment variable.
         raise_interrupt: whether to re-raise `KeyboardInterrupt`s, or suppress the error and just stop iterating.
@@ -130,6 +131,8 @@ def watch(
         [str(p) for p in paths], debug, force_polling, poll_delay_ms, recursive, ignore_permission_denied
     ) as watcher:
         if yield_on_start:
+            if stop_event is not None and stop_event.is_set():
+                return
             yield set()
 
         while True:
@@ -269,6 +272,8 @@ async def awatch(  # C901
         [str(p) for p in paths], debug, force_polling, poll_delay_ms, recursive, ignore_permission_denied
     ) as watcher:
         if yield_on_start:
+            if stop_event_.is_set():
+                return
             yield set()
 
         timeout = _calc_async_timeout(rust_timeout)
