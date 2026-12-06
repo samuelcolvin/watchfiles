@@ -62,7 +62,8 @@ def run_process(
 
     Args:
         *paths: matches the same argument of [`watch`][watchfiles.watch]
-        target: function or command to run
+        target: function or command to run, on POSIX a command using shell operators like `&&` or `|` is run
+            through the shell
         args: arguments to pass to `target`, only used if `target` is a function
         kwargs: keyword arguments to pass to `target`, only used if `target` is a function
         target_type: type of target. Can be `'function'`, `'command'`, or `'auto'` in which case
@@ -256,6 +257,14 @@ def split_cmd(cmd: str) -> list[str]:
     return shlex.split(cmd, posix=posix)
 
 
+def is_shell_command(cmd: str) -> bool:
+    """
+    Whether `cmd` uses shell operators such as `&&`, `|`, `;` or `>` outside of quotes, so needs a shell to run.
+    """
+    lexer = shlex.shlex(cmd, posix=False, punctuation_chars=True)
+    return any(all(c in lexer.punctuation_chars for c in token) for token in lexer)
+
+
 def start_process(
     target: str | Callable[..., Any],
     target_type: "Literal['function', 'command']",
@@ -287,6 +296,9 @@ def start_process(
             logger.warning('ignoring args and kwargs for "command" target')
 
         assert isinstance(target, str), 'target must be a string to run as a command'
+        if sys.platform != 'win32' and is_shell_command(target):
+            # run in a new session so stop() can signal every process the shell starts, not just the shell
+            return CombinedProcess(subprocess.Popen(target, shell=True, start_new_session=True), process_group=True)
         popen_args = split_cmd(target)
         process = subprocess.Popen(popen_args)
     return CombinedProcess(process)
@@ -325,8 +337,9 @@ def detect_target_type(target: str | Callable[..., Any]) -> "Literal['function',
 
 
 class CombinedProcess:
-    def __init__(self, p: 'SpawnProcess | subprocess.Popen[bytes]'):
+    def __init__(self, p: 'SpawnProcess | subprocess.Popen[bytes]', process_group: bool = False):
         self._p = p
+        self._process_group = process_group
         assert self.pid is not None, 'process not yet spawned'
 
     def stop(self, sigint_timeout: int = 5, sigkill_timeout: int = 1) -> None:
@@ -334,7 +347,7 @@ class CombinedProcess:
         if self.is_alive():
             logger.debug('stopping process...')
 
-            os.kill(self.pid, signal.SIGINT)
+            self._signal(signal.SIGINT)
 
             try:
                 self.join(sigint_timeout)
@@ -345,12 +358,18 @@ class CombinedProcess:
 
             if self.exitcode is None:
                 logger.warning('process has not terminated, sending SIGKILL')
-                os.kill(self.pid, signal.SIGKILL)
+                self._signal(signal.SIGKILL)
                 self.join(sigkill_timeout)
             else:
                 logger.debug('process stopped')
         else:
             logger.warning('process already dead, exit code: %d', self.exitcode)
+
+    def _signal(self, sig: int) -> None:
+        if self._process_group:
+            os.killpg(self.pid, sig)
+        else:
+            os.kill(self.pid, sig)
 
     def is_alive(self) -> bool:
         if isinstance(self._p, SpawnProcess):

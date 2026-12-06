@@ -1,6 +1,8 @@
 import os
+import signal
 import subprocess
 import sys
+import time
 from multiprocessing.context import SpawnProcess
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -277,3 +279,35 @@ def test_import_string():
 )
 def test_detect_target_type(target, expected):
     assert detect_target_type(target) == expected
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='shell operators are only run through a shell on posix')
+def test_command_shell_operators(tmp_path: Path):
+    process = start_process(f'echo one > {tmp_path}/a.txt && echo two > {tmp_path}/b.txt', 'command', (), {})
+    process.join(5)
+    assert process.exitcode == 0
+    assert (tmp_path / 'a.txt').read_text() == 'one\n'
+    assert (tmp_path / 'b.txt').read_text() == 'two\n'
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='shell operators are only run through a shell on posix')
+def test_command_shell_operators_stop_kills_children(tmp_path: Path):
+    pid_file = tmp_path / 'child.pid'
+    process = start_process(f"sh -c 'echo $$ > {pid_file}; exec sleep 30'; true", 'command', (), {})
+    for _ in range(100):
+        if pid_file.exists() and pid_file.read_text():
+            break
+        time.sleep(0.05)
+    child_pid = int(pid_file.read_text())
+
+    process.stop(sigint_timeout=1, sigkill_timeout=1)
+
+    for _ in range(100):
+        try:
+            os.kill(child_pid, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.05)
+    else:
+        os.kill(child_pid, signal.SIGKILL)
+        pytest.fail('child process outlived stop()')
