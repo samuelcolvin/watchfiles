@@ -1,6 +1,6 @@
 import sys
 import threading
-from contextlib import contextmanager
+from contextlib import aclosing, closing, contextmanager
 from pathlib import Path
 from time import sleep
 from typing import TYPE_CHECKING
@@ -156,6 +156,23 @@ def test_watch_yield_on_timeout(mock_rust_notify: 'MockRustType'):
     assert mock.watch_count == 2
 
 
+def test_watch_yield_on_start(mock_rust_notify: 'MockRustType'):
+    mock = mock_rust_notify([{(1, 'spam.py')}])
+
+    change_list = list(watch('.', yield_on_start=True))
+
+    assert change_list == [set(), {(Change.added, 'spam.py')}]
+    assert mock.watch_count == 1
+
+
+def test_watch_yield_on_start_with_stop_already_set(tmp_path: Path):
+    stop_event = threading.Event()
+    stop_event.set()
+
+    with closing(watch(tmp_path, yield_on_start=True, stop_event=stop_event)) as changes:
+        assert next(changes, None) is None
+
+
 async def test_awatch_timeout(mock_rust_notify: 'MockRustType', caplog):
     mock = mock_rust_notify(['timeout', {(1, 'spam.py')}])
 
@@ -181,6 +198,25 @@ async def test_awatch_yield_on_timeout(mock_rust_notify: 'MockRustType'):
 
     assert change_list == [set(), {(Change.added, 'spam.py')}]
     assert mock.watch_count == 2
+
+
+async def test_awatch_yield_on_start(mock_rust_notify: 'MockRustType'):
+    mock = mock_rust_notify([{(1, 'spam.py')}])
+
+    change_list = []
+    async for changes in awatch('.', yield_on_start=True):
+        change_list.append(changes)
+
+    assert change_list == [set(), {(Change.added, 'spam.py')}]
+    assert mock.watch_count == 1
+
+
+async def test_awatch_yield_on_start_with_stop_already_set(tmp_path: Path):
+    stop_event = anyio.Event()
+    stop_event.set()
+
+    async with aclosing(awatch(tmp_path, yield_on_start=True, stop_event=stop_event)) as changes:
+        assert await anext(changes, None) is None
 
 
 @pytest.mark.skipif(sys.platform == 'win32', reason='different on windows')
