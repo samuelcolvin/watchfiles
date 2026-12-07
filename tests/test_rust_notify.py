@@ -309,6 +309,26 @@ def test_follow_links_can_be_disabled(tmp_path: Path):
     assert any(path.endswith('detected.txt') for _, path in changes)
 
 
+@skip_unless_linux
+def test_follow_links_disabled_reports_source_inside_watched_tree(tmp_path: Path):
+    node_modules = tmp_path / 'node_modules'
+    node_modules.mkdir()
+    package = tmp_path / 'packages' / 'app'
+    package.mkdir(parents=True)
+    alias = node_modules / 'app'
+    alias.symlink_to(package, target_is_directory=True)
+    source = package / 'app.ts'
+    source.write_text('before')
+
+    with RustNotify([str(tmp_path)], False, False, 0, True, False, follow_links=False) as watcher:
+        source.write_text('after')
+        changes = watcher.watch(100, 10, 500, None)
+
+    assert isinstance(changes, set)
+    # A downstream filter may ignore node_modules, so the real path must survive.
+    assert {path for _, path in changes if Path(path).name == source.name} == {str(source)}
+
+
 @skip_windows
 def test_polling(test_dir: Path):
     watcher = RustNotify([str(test_dir)], True, True, 100, True, False)
