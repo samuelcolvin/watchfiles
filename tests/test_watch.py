@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 import anyio
 import pytest
 
-from watchfiles import Change, awatch, watch
+from watchfiles import Change, awatch, main as watch_main, watch
 from watchfiles.main import _calc_async_timeout
 
 if TYPE_CHECKING:
@@ -19,6 +19,20 @@ try:
 except ImportError:
     # outherwise BaseExceptionGroup should be in builtins
     pass
+
+
+@pytest.mark.parametrize(
+    'options, expected', [({}, True), ({'follow_links': True}, True), ({'follow_links': False}, False)]
+)
+async def test_watch_follow_links_forwarded(mock_rust_notify: 'MockRustType', options, expected):
+    mock_rust_notify([])
+
+    assert list(watch('.', **options)) == []
+    assert [changes async for changes in awatch('.', **options)] == []
+
+    calls = watch_main.RustNotify.call_args_list
+    assert len(calls) == 2
+    assert all(call.args[-1] is expected for call in calls)
 
 
 def test_watch(tmp_path: Path, write_soon):

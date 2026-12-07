@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 import pytest
 from dirty_equals import IsStr
 
-from watchfiles import arun_process, run_process
+from watchfiles import arun_process, main as watch_main, run_process
 from watchfiles.main import Change
 from watchfiles.run import detect_target_type, import_string, run_function, set_tty, split_cmd, start_process
 
@@ -38,6 +38,21 @@ class FakeProcess(SpawnProcess):
 
     def join(self, wait):
         pass
+
+
+@pytest.mark.parametrize(
+    'options, expected', [({}, True), ({'follow_links': True}, True), ({'follow_links': False}, False)]
+)
+async def test_runners_forward_follow_links(mocker, mock_rust_notify: 'MockRustType', options, expected):
+    mock_rust_notify([])
+    mocker.patch('watchfiles.run.start_process')
+
+    assert run_process('.', target=os.getcwd, **options) == 0
+    assert await arun_process('.', target=os.getcwd, **options) == 0
+
+    calls = watch_main.RustNotify.call_args_list
+    assert len(calls) == 2
+    assert all(call.args[-1] is expected for call in calls)
 
 
 def test_alive_terminates(mocker, mock_rust_notify: 'MockRustType', caplog):
