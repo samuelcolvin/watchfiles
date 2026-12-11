@@ -219,28 +219,31 @@ async def arun_process(
     process = await anyio.to_thread.run_sync(start_process, target, target_type, args, kwargs)
     reloads = 0
 
-    if grace_period:
-        logger.debug('sleeping for %s seconds before watching for changes', grace_period)
-        await anyio.sleep(grace_period)
+    try:
+        if grace_period:
+            logger.debug('sleeping for %s seconds before watching for changes', grace_period)
+            await anyio.sleep(grace_period)
 
-    async for changes in awatch(
-        *paths,
-        watch_filter=watch_filter,
-        debounce=debounce,
-        step=step,
-        debug=debug,
-        recursive=recursive,
-        ignore_permission_denied=ignore_permission_denied,
-    ):
-        if callback is not None:
-            r = callback(changes)
-            if inspect.isawaitable(r):
-                await r
+        async for changes in awatch(
+            *paths,
+            watch_filter=watch_filter,
+            debounce=debounce,
+            step=step,
+            debug=debug,
+            recursive=recursive,
+            ignore_permission_denied=ignore_permission_denied,
+        ):
+            if callback is not None:
+                r = callback(changes)
+                if inspect.isawaitable(r):
+                    await r
 
-        await anyio.to_thread.run_sync(process.stop)
-        process = await anyio.to_thread.run_sync(start_process, target, target_type, args, kwargs, changes)
-        reloads += 1
-    await anyio.to_thread.run_sync(process.stop)
+            await anyio.to_thread.run_sync(process.stop)
+            process = await anyio.to_thread.run_sync(start_process, target, target_type, args, kwargs, changes)
+            reloads += 1
+    finally:
+        with anyio.CancelScope(shield=True):
+            await anyio.to_thread.run_sync(process.stop)
     return reloads
 
 

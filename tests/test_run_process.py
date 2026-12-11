@@ -6,6 +6,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
+from anyio import CancelScope
+from anyio.lowlevel import checkpoint
 from dirty_equals import IsStr
 
 from watchfiles import arun_process, run_process
@@ -172,6 +174,34 @@ async def test_async_alive_terminates(mocker, mock_rust_notify: 'MockRustType'):
     assert mock_spawn_process.call_count == 2
     assert mock_kill.call_count == 2  # kill in loop + final kill
     assert callback_calls == [{(Change.added, '/path/to/foobar.py')}]
+
+
+async def test_async_stops_process_on_watch_error(mocker, tmp_path):
+    mocker.patch('watchfiles.run.spawn_context.Process', return_value=FakeProcess())
+    mock_kill = mocker.patch('watchfiles.run.os.kill')
+
+    with pytest.raises(FileNotFoundError):
+        await arun_process(tmp_path / 'missing', target=os.getcwd)
+
+    mock_kill.assert_called_once()
+
+
+async def test_async_stops_process_on_cancellation(mocker, mock_rust_notify: 'MockRustType'):
+    mock_spawn_process = mocker.patch('watchfiles.run.spawn_context.Process', return_value=FakeProcess())
+    mock_kill = mocker.patch('watchfiles.run.os.kill')
+    mock_rust_notify([{(1, '/path/to/foobar.py')}])
+
+    with CancelScope() as scope:
+
+        async def cancel(_changes):
+            scope.cancel()
+            await checkpoint()
+
+        await arun_process('/x/y/async', target=os.getcwd, callback=cancel)
+
+    assert scope.cancelled_caught
+    mock_spawn_process.assert_called_once()
+    mock_kill.assert_called_once()
 
 
 async def test_async_sync_callback(mocker, mock_rust_notify: 'MockRustType'):
