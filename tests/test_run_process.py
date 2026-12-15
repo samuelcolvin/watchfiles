@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 import sys
@@ -10,7 +11,15 @@ from dirty_equals import IsStr
 
 from watchfiles import arun_process, run_process
 from watchfiles.main import Change
-from watchfiles.run import detect_target_type, import_string, run_function, set_tty, split_cmd, start_process
+from watchfiles.run import (
+    MAX_CHANGES_ENV_VAR_LENGTH,
+    detect_target_type,
+    import_string,
+    run_function,
+    set_tty,
+    split_cmd,
+    start_process,
+)
 
 if TYPE_CHECKING:
     from conftest import MockRustType
@@ -130,6 +139,31 @@ def test_start_process_env(mocker):
     assert mock_process.call_count == 1
     mock_process.assert_called_with(target=v, args=(1, 2, 3), kwargs={})
     assert os.getenv('WATCHFILES_CHANGES') == '[["added", "a.py"], ["modified", "b.py"], ["deleted", "c.py"]]'
+
+
+def test_start_process_env_too_large(mocker, caplog):
+    caplog.set_level('WARNING', 'watchfiles')
+    mock_process = mocker.patch('watchfiles.run.spawn_context.Process')
+    changes = [(Change.added, f'/path/to/{i:05d}_{"x" * 100}.py') for i in range(2_000)]
+    start_process(object(), 'function', (), {}, changes)
+    assert mock_process.call_count == 1
+
+    env_var = os.environ['WATCHFILES_CHANGES']
+    assert len(env_var) <= MAX_CHANGES_ENV_VAR_LENGTH
+    included = json.loads(env_var)
+    assert 0 < len(included) < len(changes)
+    assert included == [['added', p] for _, p in changes[: len(included)]]
+    assert f'only including {len(included)} of 2000' in caplog.text
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='Linux/macOS limits')
+def test_run_process_command_many_changes(mock_rust_notify: 'MockRustType', caplog):
+    caplog.set_level('WARNING', 'watchfiles')
+    changes = {(1, f'/path/to/{i:05d}_{"x" * 100}.py') for i in range(2_000)}
+    mock_rust_notify([changes])
+
+    assert run_process('/x/y/z', target='true', target_type='command', debounce=5, step=1) == 1
+    assert 'only including' in caplog.text
 
 
 def test_function_string_not_win(mocker, mock_rust_notify: 'MockRustType', caplog):

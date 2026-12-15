@@ -9,6 +9,7 @@ import subprocess
 import sys
 from collections.abc import Callable, Generator
 from importlib import import_module
+from itertools import accumulate
 from multiprocessing import get_context
 from multiprocessing.context import SpawnProcess
 from pathlib import Path
@@ -97,7 +98,8 @@ def run_process(
     ```
 
     As well as using a `callback` function, changes can be accessed from within the target function,
-    using the `WATCHFILES_CHANGES` environment variable.
+    using the `WATCHFILES_CHANGES` environment variable. If there are too many changes to fit in an environment
+    variable, only as many as fit are included and a warning is logged.
 
     ```py title="Example of run_process accessing changes"
     from watchfiles import run_process
@@ -263,12 +265,7 @@ def start_process(
     kwargs: dict[str, Any] | None,
     changes: set[FileChange] | None = None,
 ) -> 'CombinedProcess':
-    if changes is None:
-        changes_env_var = '[]'
-    else:
-        changes_env_var = json.dumps([[c.raw_str(), p] for c, p in changes])
-
-    os.environ['WATCHFILES_CHANGES'] = changes_env_var
+    os.environ['WATCHFILES_CHANGES'] = _changes_env_var(changes)
 
     process: SpawnProcess | subprocess.Popen[bytes]
     if target_type == 'function':
@@ -290,6 +287,37 @@ def start_process(
         popen_args = split_cmd(target)
         process = subprocess.Popen(popen_args)
     return CombinedProcess(process)
+
+
+# Operating systems limit the length of a single environment variable: Linux to 128KiB including the name
+# (`MAX_ARG_STRLEN`), Windows to 32,767 characters, if `WATCHFILES_CHANGES` is longer the target can't be started.
+_ENV_VAR_LIMIT = 32_767 if sys.platform == 'win32' else 131_072
+MAX_CHANGES_ENV_VAR_LENGTH = _ENV_VAR_LIMIT - len('WATCHFILES_CHANGES=') - 1
+
+
+def _changes_env_var(changes: set[FileChange] | None) -> str:
+    """
+    Build the value of `WATCHFILES_CHANGES`, if all changes don't fit in an environment variable, only include
+    as many as fit and log a warning.
+    """
+    if changes is None:
+        return '[]'
+
+    # json.dumps escapes non-ASCII characters, so the length in characters is also the length in bytes
+    entries = [json.dumps([c.raw_str(), p]) for c, p in changes]
+    value = f'[{", ".join(entries)}]'
+    if len(value) <= MAX_CHANGES_ENV_VAR_LENGTH:
+        return value
+
+    # the first n entries take `sum(len(entry)) + 2 * n` characters: n - 1 ", " separators plus "[" and "]"
+    lengths = accumulate(len(entry) + 2 for entry in entries)
+    count = sum(1 for length in lengths if length <= MAX_CHANGES_ENV_VAR_LENGTH)
+    logger.warning(
+        'too many changes to fit in the WATCHFILES_CHANGES environment variable, only including %d of %d',
+        count,
+        len(entries),
+    )
+    return f'[{", ".join(entries[:count])}]'
 
 
 def detect_target_type(target: str | Callable[..., Any]) -> "Literal['function', 'command']":
