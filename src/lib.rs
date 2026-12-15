@@ -2,8 +2,9 @@ extern crate notify;
 extern crate pyo3;
 
 use std::collections::HashSet;
+use std::ffi::OsString;
 use std::io::ErrorKind as IOErrorKind;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -40,7 +41,7 @@ enum WatcherEnum {
 
 #[pyclass]
 struct RustNotify {
-    changes: Arc<Mutex<HashSet<(u8, String)>>>,
+    changes: Arc<Mutex<HashSet<(u8, OsString)>>>,
     error: Arc<Mutex<Option<String>>>,
     debug: bool,
     watcher: WatcherEnum,
@@ -73,7 +74,7 @@ macro_rules! watcher_paths {
             RecursiveMode::NonRecursive
         };
         for watch_path in $paths.into_iter() {
-            let result = $watcher.watch(Path::new(&watch_path), mode);
+            let result = $watcher.watch(&watch_path, mode);
             match result {
                 Err(err) => {
                     let err = map_watch_error(err);
@@ -104,14 +105,14 @@ macro_rules! wf_error {
 impl RustNotify {
     #[new]
     fn py_new(
-        watch_paths: Vec<String>,
+        watch_paths: Vec<PathBuf>,
         debug: bool,
         force_polling: bool,
         poll_delay_ms: u64,
         recursive: bool,
         ignore_permission_denied: bool,
     ) -> PyResult<Self> {
-        let changes: Arc<Mutex<HashSet<(u8, String)>>> = Arc::new(Mutex::new(HashSet::<(u8, String)>::new()));
+        let changes: Arc<Mutex<HashSet<(u8, OsString)>>> = Arc::new(Mutex::new(HashSet::<(u8, OsString)>::new()));
         let error: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
 
         let changes_clone = changes.clone();
@@ -120,14 +121,9 @@ impl RustNotify {
         let event_handler = move |res: NotifyResult<Event>| match res {
             Ok(event) => {
                 if let Some(path_buf) = event.paths.first() {
-                    let path = match path_buf.to_str() {
-                        Some(s) => s.to_string(),
-                        None => {
-                            let msg = format!("Unable to decode path {:?} to string", path_buf);
-                            *error_clone.lock().unwrap() = Some(msg);
-                            return;
-                        }
-                    };
+                    // paths are kept as `OsString` so that names which aren't valid UTF-8 are passed to python
+                    // the same way `os.fsdecode()` would decode them, rather than breaking the watcher
+                    let path: OsString = path_buf.clone().into_os_string();
                     let change = match event.kind {
                         EventKind::Create(_) => CHANGE_ADDED,
                         EventKind::Modify(ModifyKind::Metadata(_))
@@ -186,11 +182,10 @@ impl RustNotify {
                 // if we have IO errors from files not found, we return "file deleted", rather than the error
                 if let NotifyErrorKind::Io(io_error) = &e.kind {
                     if io_error.kind() == IOErrorKind::NotFound {
-                        changes_clone.lock().unwrap().extend(
-                            e.paths
-                                .iter()
-                                .map(|p| (CHANGE_DELETED, p.to_string_lossy().to_string())),
-                        );
+                        changes_clone
+                            .lock()
+                            .unwrap()
+                            .extend(e.paths.iter().map(|p| (CHANGE_DELETED, p.clone().into_os_string())));
                         return;
                     }
                 }
@@ -199,7 +194,7 @@ impl RustNotify {
         };
         macro_rules! create_poll_watcher {
             ($msg_template:literal) => {{
-                if watch_paths.iter().any(|p| !Path::new(p).exists()) {
+                if watch_paths.iter().any(|p| !p.exists()) {
                     return Err(PyFileNotFoundError::new_err("No such file or directory"));
                 }
                 let delay = Duration::from_millis(poll_delay_ms);

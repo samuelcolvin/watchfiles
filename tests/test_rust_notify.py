@@ -32,6 +32,35 @@ def test_add_non_recursive(test_dir: Path):
     assert watcher.watch(200, 50, 500, None) == {(1, str(test_dir / 'new_file_non_recursive.txt'))}
 
 
+@skip_unless_linux
+@pytest.mark.parametrize('force_polling', [False, True])
+def test_add_non_utf8_name(test_dir: Path, force_polling: bool):
+    watcher = RustNotify([str(test_dir)], True, force_polling, 50, True, False)
+
+    raw_path = os.fsencode(test_dir / f'non_utf8_{force_polling}_') + b'\xff.txt'
+    with open(raw_path, 'wb') as f:
+        f.write(b'foobar')
+
+    # polling sometimes also reports the parent directory as modified
+    assert (1, os.fsdecode(raw_path)) in watcher.watch(200, 50, 2000, None)
+
+    # the watcher keeps working after a path which isn't valid UTF-8
+    after_path = test_dir / f'after_non_utf8_{force_polling}.txt'
+    after_path.write_text('foobar')
+    assert (1, str(after_path)) in watcher.watch(200, 50, 2000, None)
+
+
+@skip_unless_linux
+@pytest.mark.parametrize('force_polling', [False, True])
+def test_watch_non_utf8_dir(tmp_path: Path, force_polling: bool):
+    raw_dir = os.fsencode(tmp_path) + b'/dir_\xfe'
+    os.mkdir(raw_dir)
+    watcher = RustNotify([os.fsdecode(raw_dir)], True, force_polling, 50, True, False)
+
+    (Path(os.fsdecode(raw_dir)) / 'new_file.txt').write_text('foobar')
+    assert (1, os.fsdecode(raw_dir + b'/new_file.txt')) in watcher.watch(200, 50, 2000, None)
+
+
 def test_close(test_dir: Path):
     watcher = RustNotify([str(test_dir)], True, False, 0, True, False)
     assert repr(watcher).startswith('RustNotify(Recommended(\n')
