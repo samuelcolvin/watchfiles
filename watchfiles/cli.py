@@ -213,7 +213,7 @@ def build_filter(
 
     watch_filter_cls = import_exit(filter_name)
     if isinstance(watch_filter_cls, type) and issubclass(watch_filter_cls, DefaultFilter):
-        configured_paths = ignore_paths or list(watch_filter_cls.ignore_paths)
+        configured_paths = ignore_paths if ignore_paths_str is not None else list(watch_filter_cls.ignore_paths)
         return watch_filter_cls(ignore_paths=configured_paths), watch_filter_cls.__name__
 
     if ignore_paths:
