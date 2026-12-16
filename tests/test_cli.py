@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from dirty_equals import HasAttributes, HasLen, IsInstance
 
-from watchfiles import BaseFilter, DefaultFilter, PythonFilter
+from watchfiles import BaseFilter, Change, DefaultFilter, PythonFilter
 from watchfiles.cli import build_filter, cli
 
 pytestmark = pytest.mark.skipif(sys.platform == 'win32', reason='many tests fail on windows')
@@ -242,6 +242,7 @@ def test_set_type(mocker, tmp_path):
             'DefaultFilter',
         ),
         ('python', None, IsInstance(PythonFilter, only_direct_instance=True), 'PythonFilter'),
+        ('watchfiles.DefaultFilter', None, IsInstance(DefaultFilter, only_direct_instance=True), 'DefaultFilter'),
         ('watchfiles.PythonFilter', None, IsInstance(PythonFilter, only_direct_instance=True), 'PythonFilter'),
         ('watchfiles.BaseFilter', None, IsInstance(BaseFilter, only_direct_instance=True), 'BaseFilter'),
         ('os.getcwd', None, os.getcwd, '<built-in function getcwd>'),
@@ -255,6 +256,23 @@ def test_set_type(mocker, tmp_path):
 )
 def test_build_filter(filter_name, ignore_paths, expected_filter, expected_name):
     assert build_filter(filter_name, ignore_paths) == (expected_filter, expected_name)
+
+
+def test_build_custom_filter_ignore_paths(mocker, tmp_path):
+    class CustomFilter(DefaultFilter):
+        ignore_paths = (tmp_path / 'ignored-by-filter',)
+
+    mocker.patch('watchfiles.cli.import_exit', return_value=CustomFilter)
+
+    default_filter, name = build_filter('example.CustomFilter', None)
+    assert name == 'CustomFilter'
+    assert default_filter(Change.added, str(tmp_path / 'ignored-by-filter' / 'file.txt')) is False
+    assert default_filter(Change.added, str(tmp_path / 'kept' / 'file.txt')) is True
+
+    override_path = tmp_path / 'ignored-by-cli'
+    override_filter, _ = build_filter('example.CustomFilter', str(override_path))
+    assert override_filter(Change.added, str(override_path / 'file.txt')) is False
+    assert override_filter(Change.added, str(tmp_path / 'ignored-by-filter' / 'file.txt')) is True
 
 
 def test_build_filter_warning(caplog):

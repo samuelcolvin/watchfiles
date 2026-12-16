@@ -198,7 +198,7 @@ def import_exit(function_path: str) -> Any:
 def build_filter(
     filter_name: str, ignore_paths_str: str | None
 ) -> tuple[None | DefaultFilter | Callable[[Change, str], bool], str]:
-    ignore_paths: list[Path] = []
+    ignore_paths: list[str | Path] = []
     if ignore_paths_str:
         ignore_paths = [Path(p).resolve() for p in ignore_paths_str.split(',')]
 
@@ -213,7 +213,8 @@ def build_filter(
 
     watch_filter_cls = import_exit(filter_name)
     if isinstance(watch_filter_cls, type) and issubclass(watch_filter_cls, DefaultFilter):
-        return watch_filter_cls(ignore_paths=ignore_paths), watch_filter_cls.__name__
+        configured_paths = ignore_paths or list(watch_filter_cls.ignore_paths)
+        return watch_filter_cls(ignore_paths=configured_paths), watch_filter_cls.__name__
 
     if ignore_paths:
         logger.warning('"--ignore-paths" argument ignored as filter is not a subclass of DefaultFilter')
