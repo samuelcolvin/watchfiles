@@ -1,4 +1,5 @@
 import os
+import signal
 import subprocess
 import sys
 from multiprocessing.context import SpawnProcess
@@ -53,6 +54,18 @@ def test_alive_terminates(mocker, mock_rust_notify: 'MockRustType', caplog):
     assert mock_kill.call_count == 2  # kill in loop + final kill
     assert 'watchfiles.main DEBUG: running "<built-in function getcwd>" as function\n' in caplog.text
     assert 'sleeping for 0.01 seconds before watching for changes' in caplog.text
+
+
+def test_interrupted_grace_period_stops_child(mocker):
+    child = FakeProcess()
+    mocker.patch('watchfiles.run.spawn_context.Process', return_value=child)
+    mocker.patch('watchfiles.run.sleep', side_effect=KeyboardInterrupt)
+    kill = mocker.patch('watchfiles.run.os.kill')
+
+    with pytest.raises(KeyboardInterrupt):
+        run_process('/x/y/z', target=os.getcwd, grace_period=1)
+
+    kill.assert_called_once_with(child.pid, signal.SIGINT)
 
 
 def test_dead_callback(mocker, mock_rust_notify: 'MockRustType'):

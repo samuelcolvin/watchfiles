@@ -136,11 +136,11 @@ def run_process(
     process = start_process(target, target_type, args, kwargs)
     reloads = 0
 
-    if grace_period:
-        logger.debug('sleeping for %s seconds before watching for changes', grace_period)
-        sleep(grace_period)
-
     try:
+        if grace_period:
+            logger.debug('sleeping for %s seconds before watching for changes', grace_period)
+            sleep(grace_period)
+
         for changes in watch(
             *paths,
             watch_filter=watch_filter,
