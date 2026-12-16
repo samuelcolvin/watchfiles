@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from dirty_equals import HasAttributes, HasLen, IsInstance
 
-from watchfiles import BaseFilter, DefaultFilter, PythonFilter
+from watchfiles import BaseFilter, Change, DefaultFilter, PythonFilter
 from watchfiles.cli import build_filter, cli
 
 pytestmark = pytest.mark.skipif(sys.platform == 'win32', reason='many tests fail on windows')
@@ -242,6 +242,7 @@ def test_set_type(mocker, tmp_path):
             'DefaultFilter',
         ),
         ('python', None, IsInstance(PythonFilter, only_direct_instance=True), 'PythonFilter'),
+        ('watchfiles.DefaultFilter', None, IsInstance(DefaultFilter, only_direct_instance=True), 'DefaultFilter'),
         ('watchfiles.PythonFilter', None, IsInstance(PythonFilter, only_direct_instance=True), 'PythonFilter'),
         ('watchfiles.BaseFilter', None, IsInstance(BaseFilter, only_direct_instance=True), 'BaseFilter'),
         ('os.getcwd', None, os.getcwd, '<built-in function getcwd>'),
@@ -255,6 +256,27 @@ def test_set_type(mocker, tmp_path):
 )
 def test_build_filter(filter_name, ignore_paths, expected_filter, expected_name):
     assert build_filter(filter_name, ignore_paths) == (expected_filter, expected_name)
+
+
+@pytest.mark.parametrize('override', [None, '', 'ignored-by-cli'], ids=['omitted', 'empty', 'nonempty'])
+def test_custom_filter_ignore_paths(mocker, tmp_path, override):
+    filter_path = tmp_path / 'ignored-by-filter'
+    cli_path = tmp_path / 'ignored-by-cli'
+
+    class CustomFilter(DefaultFilter):
+        ignore_paths = (filter_path,)
+
+    mocker.patch('watchfiles.cli.import_exit', return_value=CustomFilter)
+    mock_run_process = mocker.patch('watchfiles.cli.run_process')
+    args = ['--filter', 'example.CustomFilter', '--target-type', 'command']
+    if override is not None:
+        args.extend(['--ignore-paths', str(cli_path) if override else ''])
+    cli(*args, 'example', str(tmp_path))
+
+    watch_filter = mock_run_process.call_args.kwargs['watch_filter']
+    assert watch_filter(Change.added, str(filter_path / 'file.txt')) is (override is not None)
+    assert watch_filter(Change.added, str(cli_path / 'file.txt')) is (override != 'ignored-by-cli')
+    assert watch_filter(Change.added, str(tmp_path / 'kept' / 'file.txt')) is True
 
 
 def test_build_filter_warning(caplog):
