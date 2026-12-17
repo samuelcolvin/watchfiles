@@ -1,3 +1,4 @@
+import asyncio
 import sys
 import threading
 from contextlib import contextmanager
@@ -245,11 +246,12 @@ class MockRustNotifyRaise:
         pass
 
 
-async def test_awatch_interrupt_raise(mocker):
+@pytest.mark.parametrize('event_type', [threading.Event, asyncio.Event, anyio.Event])
+async def test_awatch_interrupt_raise(mocker, event_type):
     mocker.patch('watchfiles.main.RustNotify', return_value=MockRustNotifyRaise())
 
     count = 0
-    stop_event = threading.Event()
+    stop_event = event_type()
     with pytest.raises(BaseExceptionGroup) as exc_info:
         async for _ in awatch('.', stop_event=stop_event):
             count += 1
@@ -282,3 +284,30 @@ async def test_awatch_interrupt_raise_with_poll_only_event(mocker):
     assert isinstance(exc, KeyboardInterrupt)
     assert exc.args == ('test error',)
     assert count == 1
+
+
+class PollEventWithUnrelatedSet(PollOnlyEvent):
+    def set(self, value: str) -> None:
+        pytest.fail(f'unrelated setter called with {value}')
+
+
+class PollEventWithAsyncSet(PollOnlyEvent):
+    async def set(self) -> None:
+        pytest.fail('async setter awaited')
+
+
+@pytest.mark.filterwarnings('error::RuntimeWarning')
+@pytest.mark.filterwarnings('error::pytest.PytestUnraisableExceptionWarning')
+@pytest.mark.parametrize('event_type', [PollEventWithUnrelatedSet, PollEventWithAsyncSet])
+async def test_awatch_interrupt_with_unrelated_set(mocker, event_type):
+    mocker.patch('watchfiles.main.RustNotify', return_value=MockRustNotifyRaise())
+
+    stop_event = event_type()
+    with pytest.raises(BaseExceptionGroup) as exc_info:
+        async for _ in awatch('.', stop_event=stop_event):
+            pass
+
+    assert len(exc_info.value.exceptions) == 1
+    exc = exc_info.value.exceptions[0]
+    assert isinstance(exc, KeyboardInterrupt)
+    assert exc.args == ('test error',)

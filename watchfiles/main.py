@@ -5,6 +5,7 @@ import threading
 import warnings
 from collections.abc import AsyncGenerator, Callable, Generator
 from enum import IntEnum
+from inspect import iscoroutinefunction, signature
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -58,8 +59,14 @@ class _StopEvent:
         self._internal_event.set()
         if self._external_event is not None:
             external_set = getattr(self._external_event, 'set', None)
-            if callable(external_set):
-                external_set()
+            if not callable(external_set) or iscoroutinefunction(external_set):
+                return
+            # Poll-only events may have a setter unrelated to signaling.
+            try:
+                signature(external_set).bind()
+            except (TypeError, ValueError):
+                return
+            external_set()
 
 
 def watch(
