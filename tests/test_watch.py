@@ -1,6 +1,6 @@
 import sys
 import threading
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 from time import sleep
 from typing import TYPE_CHECKING
@@ -31,14 +31,28 @@ def test_watch(tmp_path: Path, write_soon):
     assert changes == {(Change.added, str(tmp_path / 'foo.txt'))}
 
 
-def test_wait_stop_event(tmp_path: Path, write_soon):
-    sleep(0.05)
-    write_soon(tmp_path / 'foo.txt')
-
+def test_wait_stop_event(tmp_path: Path):
     stop_event = threading.Event()
-    for changes in watch(tmp_path, debounce=50, step=10, watch_filter=None, stop_event=stop_event):
-        assert changes == {(Change.added, str(tmp_path / 'foo.txt'))}
+    path = tmp_path / 'foo.txt'
+    with closing(
+        watch(
+            tmp_path,
+            debounce=50,
+            step=10,
+            rust_timeout=50,
+            yield_on_timeout=True,
+            watch_filter=lambda _, changed_path: changed_path == str(path),
+            stop_event=stop_event,
+        )
+    ) as watcher:
+        # A timeout means the watcher has registered before the file is created.
+        assert next(watcher) == set()
+        path.write_text('hello')
+        assert next(changes for changes in watcher if changes) == {(Change.added, str(path))}
+
         stop_event.set()
+        with pytest.raises(StopIteration):
+            next(watcher)
 
 
 async def test_awatch(tmp_path: Path, write_soon):
