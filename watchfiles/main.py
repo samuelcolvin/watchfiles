@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import anyio
+import anyio.lowlevel
 
 from ._rust_notify import RustNotify
 from .filters import DefaultFilter
@@ -264,15 +265,30 @@ async def awatch(  # C901
         timeout = _calc_async_timeout(rust_timeout)
         CancelledError = anyio.get_cancelled_exc_class()
 
+        async def stop_on_cancel(thread_done: anyio.Event) -> None:
+            # a cancel scope can't interrupt the thread, so this task tells the thread to stop
+            try:
+                await anyio.sleep(float('inf'))
+            finally:
+                if not thread_done.is_set():
+                    stop_event_.set()
+
         while True:
             async with anyio.create_task_group() as tg:
+                thread_done = anyio.Event()
+                tg.start_soon(stop_on_cancel, thread_done)
                 try:
                     raw_changes = await anyio.to_thread.run_sync(watcher.watch, debounce, step, timeout, stop_event_)
                 except (CancelledError, KeyboardInterrupt):
                     stop_event_.set()
                     # suppressing KeyboardInterrupt wouldn't stop it getting raised by the top level asyncio.run call
                     raise
+                finally:
+                    thread_done.set()
                 tg.cancel_scope.cancel()
+
+            # don't yield changes if the surrounding cancel scope was cancelled
+            await anyio.lowlevel.checkpoint_if_cancelled()
 
             if raw_changes == 'timeout':
                 if yield_on_timeout:

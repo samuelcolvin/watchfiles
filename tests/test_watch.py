@@ -2,7 +2,7 @@ import sys
 import threading
 from contextlib import contextmanager
 from pathlib import Path
-from time import sleep
+from time import sleep, time
 from typing import TYPE_CHECKING
 
 import anyio
@@ -232,3 +232,38 @@ async def test_awatch_interrupt_raise(mocker):
     # event is set because it's set while handling the KeyboardInterrupt
     assert stop_event.is_set()
     assert count == 1
+
+
+async def test_awatch_cancel_scope(tmp_path: Path):
+    start = time()
+    with anyio.move_on_after(0.2) as scope:
+        async for _ in awatch(tmp_path, rust_timeout=5_000):
+            pass
+
+    assert scope.cancel_called
+    assert time() - start < 2
+
+
+async def test_awatch_cancelled_no_yield(mocker):
+    scope = anyio.CancelScope()
+
+    def cancel_and_return_changes(*args):
+        anyio.from_thread.run_sync(scope.cancel)
+        return {(1, 'spam.py')}
+
+    rust_notify = mocker.patch('watchfiles.main.RustNotify')
+    rust_notify.return_value.__enter__.return_value.watch.side_effect = cancel_and_return_changes
+
+    with scope:
+        async for changes in awatch('.'):
+            pytest.fail(f'yielded {changes} after cancellation')
+
+
+async def test_awatch_stop_event_not_set(mock_rust_notify: 'MockRustType'):
+    mock_rust_notify([{(1, 'spam.py')}])
+    stop_event = anyio.Event()
+
+    async for _ in awatch('.', stop_event=stop_event):
+        pass
+
+    assert not stop_event.is_set()
