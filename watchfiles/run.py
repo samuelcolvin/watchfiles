@@ -420,12 +420,14 @@ def get_tty_path() -> str | None:  # pragma: no cover
 def set_tty(tty_path: str | None) -> Generator[None, None, None]:
     if tty_path:
         try:
-            with open(tty_path) as tty:  # pragma: no cover
-                sys.stdin = tty
-                yield
+            tty = open(tty_path)  # noqa: SIM115
         except OSError:
             # eg. "No such device or address: '/dev/tty'", see https://github.com/samuelcolvin/watchfiles/issues/40
             yield
+        else:
+            with tty:  # pragma: no cover
+                sys.stdin = tty
+                yield
     else:
         # currently on windows tty_path is None and there's nothing we can do here
         yield

@@ -214,6 +214,15 @@ def test_set_tty_error():
         pass
 
 
+def test_set_tty_body_error(tmp_path: Path, monkeypatch):
+    tty_path = tmp_path / 'tty'
+    tty_path.write_text('')
+    monkeypatch.setattr(sys, 'stdin', sys.stdin)
+
+    with pytest.raises(OSError, match='boom'), set_tty(str(tty_path)):
+        raise OSError('boom')
+
+
 class FakePopen:
     def __init__(self, is_alive=True, returncode=1, pid=123):
         self._is_alive = is_alive
