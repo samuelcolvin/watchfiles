@@ -196,6 +196,21 @@ async def test_async_sync_callback(mocker, mock_rust_notify: 'MockRustType'):
     assert callback_calls == [{(Change.added, '/path/to/foo.py')}, {(Change.modified, '/path/to/bar.py')}]
 
 
+@pytest.mark.parametrize('kwargs,expected', [({}, True), ({'ignore_permission_denied': False}, False)])
+async def test_ignore_permission_denied_env(mocker, monkeypatch, kwargs, expected):
+    monkeypatch.setenv('WATCHFILES_IGNORE_PERMISSION_DENIED', '1')
+    mocker.patch('watchfiles.run.start_process')
+    rust_notify = mocker.patch('watchfiles.main.RustNotify')
+    rust_notify.return_value.__enter__.return_value.watch.return_value = 'stop'
+
+    run_process('.', target=os.getcwd, **kwargs)
+    assert rust_notify.call_args.args[-1] is expected
+
+    rust_notify.reset_mock()
+    await arun_process('.', target=os.getcwd, **kwargs)
+    assert rust_notify.call_args.args[-1] is expected
+
+
 def test_run_function(tmp_work_path: Path, create_test_function):
     assert not (tmp_work_path / 'sentinel').exists()
     run_function(create_test_function, None, (), {})

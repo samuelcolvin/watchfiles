@@ -42,7 +42,7 @@ def run_process(
     sigint_timeout: int = 5,
     sigkill_timeout: int = 1,
     recursive: bool = True,
-    ignore_permission_denied: bool = False,
+    ignore_permission_denied: bool | None = None,
 ) -> int:
     """
     Run a process and restart it upon file changes.
@@ -76,6 +76,7 @@ def run_process(
         sigint_timeout: the number of seconds to wait after sending sigint before sending sigkill
         sigkill_timeout: the number of seconds to wait after sending sigkill before raising an exception
         recursive: matches the same argument of [`watch`][watchfiles.watch]
+        ignore_permission_denied: matches the same argument of [`watch`][watchfiles.watch]
 
     Returns:
         number of times the function was reloaded.
@@ -173,7 +174,7 @@ async def arun_process(
     step: int = 50,
     debug: bool | None = None,
     recursive: bool = True,
-    ignore_permission_denied: bool = False,
+    ignore_permission_denied: bool | None = None,
 ) -> int:
     """
     Async equivalent of [`run_process`][watchfiles.run_process], all arguments match those of `run_process` except
