@@ -122,6 +122,7 @@ def cli(*args_: str) -> None:
     parser.add_argument(
         '--ignore-permission-denied',
         action='store_true',
+        default=None,
         help='Ignore permission denied errors while watching files and directories.',
     )
     parser.add_argument('--version', '-V', action='version', version=f'%(prog)s v{VERSION}')
