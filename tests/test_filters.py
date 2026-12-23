@@ -71,6 +71,8 @@ def test_simple_function(mock_rust_notify: 'MockRustType'):
         (Path('x/y/z/foo.txt'), True),
         (Path.home() / 'ignore' / 'foo.txt', False),
         (Path.home() / 'ignore', False),
+        (Path.home() / 'ignore_other' / 'foo.txt', True),
+        (Path.home() / 'ignore.txt', True),
         (Path.home() / '.git' / 'foo.txt', False),
         (Path.home() / 'foo' / 'foo.txt', True),
         (Path('.git') / 'foo.txt', False),
